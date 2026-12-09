@@ -7,6 +7,35 @@ from employees.models import Employee
 from .models import Enrollment
 
 
+# =====================================================================
+# ДЕМОНСТРАЦИЯ 3. ФОРМА ФИЛЬТРАЦИИ НА ОСНОВЕ forms.Form
+# =====================================================================
+# Вопрос: зачем forms.Form и чем она отличается от ModelForm?
+#   forms.Form — форма «без модели»: поля объявляются вручную, Django
+#   использует её как ВАЛИДАТОР входных данных (GET-параметров), ничего
+#   не сохраняет в базу. У неё нет save(), нет Meta.model, нет привязки
+#   к таблице.
+#   forms.ModelForm (см. EnrollmentForm ниже) строится из модели через
+#   Meta.model/Meta.fields: поля, типы и подписи берутся из модели
+#   автоматически, а save() создаёт или обновляет строку в таблице.
+# Вывод: для фильтрации нужна проверка параметров, а не запись в БД,
+# поэтому forms.Form; для создания/редактирования назначения — ModelForm.
+#
+# Типы полей и их роль в фильтре:
+#   CharField        — q, свободный текст (поиск по ФИО сотрудника);
+#   ModelChoiceField — course/employee: значение проверяется по базе
+#                      (существующий pk), в cleaned_data попадает объект;
+#   ChoiceField      — status/sort: допустимы только коды из списков,
+#                      произвольная строка из URL отклоняется;
+#   DateField        — deadline: строку "2026-12-31" из адреса Django
+#                      сам приводит к date или сообщает об ошибке;
+#   required=False у всех — пустой GET (страница без параметров) валиден,
+#   фильтр просто не применяется; ошибки при этом не 500, а сообщения
+#   в шаблоне.
+# Параметры полей: label — подпись в HTML, initial — значение по
+# умолчанию, widget — как отрисовать (type="date", class="form-control"),
+# empty_label — пункт «Все курсы», choices — список допустимых значений.
+# =====================================================================
 class EnrollmentFilterForm(forms.Form):
     """Форма фильтрации списка назначений на основе forms.Form."""
 
@@ -25,7 +54,7 @@ class EnrollmentFilterForm(forms.Form):
 
     # Поиск по ФИО сотрудника связанной модели
     q = forms.CharField(
-        label="ФИО сотрудника",
+        label="ФИО сотрудника :)",
         required=False,
         widget=forms.TextInput(
             attrs={
@@ -68,6 +97,9 @@ class EnrollmentFilterForm(forms.Form):
     sort = forms.ChoiceField(
         choices=SORT_CHOICES,
         required=False,
+        # initial — только значение, отрисованное в <select> по умолчанию
+        # (при пустом GET). Порядок списка задаёт представление: если форма
+        # не связана с данными, оно берёт DEFAULT_SORT, а не initial формы.
         initial="deadline",
         label="Сортировать по",
         widget=forms.Select(attrs={"class": "form-select"}),
@@ -88,8 +120,9 @@ class EnrollmentForm(forms.ModelForm):
 
     class Meta:
         model = Enrollment
+        # Поля выбора сотрудника нет: владелец назначается на сервере
+        # по текущему авторизованному пользователю
         fields = [
-            "employee",
             "course",
             "deadline",
             "total_questions",
@@ -97,7 +130,6 @@ class EnrollmentForm(forms.ModelForm):
             "correct_answers",
         ]
         labels = {
-            "employee": "Сотрудник",
             "course": "Курс",
             "deadline": "Срок сдачи",
             "total_questions": "Вопросов в тесте",
@@ -136,10 +168,30 @@ class EnrollmentForm(forms.ModelForm):
 
     def clean(self):
         cleaned = super().clean()
+        # Сотрудник берётся из связанной с формой записи: представление
+        # подставляет туда текущего пользователя до проверки
+        employee = self.instance.employee if self.instance.employee_id else None
         course = cleaned.get("course")
         lessons_completed = cleaned.get("lessons_completed")
         correct_answers = cleaned.get("correct_answers")
         total_questions = cleaned.get("total_questions")
+
+        # Правило модели: у сотрудника не может быть двух активных назначений
+        # на один курс. Проверка перенесена из представления в форму, поэтому
+        # работает одинаково для создания (CreateView) и правки (UpdateView)
+        if employee and course:
+            conflicts = Enrollment.objects.active().filter(
+                employee=employee,
+                course=course,
+            )
+            if self.instance.pk:
+                # При редактировании запись не должна конфликтовать сама с собой
+                conflicts = conflicts.exclude(pk=self.instance.pk)
+            if conflicts.exists():
+                self.add_error(
+                    None,
+                    "У сотрудника уже есть активное назначение на этот курс.",
+                )
 
         if course and lessons_completed is not None:
             if lessons_completed > course.total_lessons:

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+
+{% block title %}403 – доступ запрещён{% endblock %}
+
+{% block content %}
+    <h1>403 – доступ запрещён</h1>
+    <p class="lead">
+        Это назначение принадлежит другому сотруднику. Просмотр и изменение
+        чужих записей недоступны.
+    </p>
+    <a href="{% url 'enrollments:list' %}" class="btn btn-primary">К моим назначениям</a>
+    <a href="{% url 'homepage:index' %}" class="btn btn-outline-secondary">На главную</a>
+{% endblock %}

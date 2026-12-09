@@ -10,11 +10,18 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        # ДЕМОНСТРАЦИЯ 1.2: создание миграции — только ОПИСАНИЕ изменений
+        # AddField добавляет колонку status. default='active' обязателен:
+        # в таблице уже есть строки, а колонка NOT NULL, поэтому база должна
+        # знать, чем заполнить новые ячейки у существующих назначений.
+        # Этот файл ничего не меняет в данных — он выполняется лишь при migrate.
         migrations.AddField(
             model_name='enrollment',
             name='status',
             field=models.CharField(choices=[('active', 'Активно'), ('cancelled', 'Отменено'), ('completed', 'Завершено')], default='active', max_length=12, verbose_name='Статус назначения'),
         ),
+        #  конец описания поля status
+
         migrations.AlterField(
             model_name='enrollment',
             name='deadline',

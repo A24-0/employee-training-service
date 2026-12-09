@@ -1,18 +1,21 @@
 from django.contrib import messages
-from django.core.paginator import Paginator
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.exceptions import PermissionDenied
 from django.db.models import Avg, Count, F, Max, Min, Q
 from django.db.models.functions import Round
-from django.http import HttpRequest, HttpResponse
+from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_POST
+from django.views.generic import CreateView, DetailView, ListView, UpdateView
 
 from courses.models import Course
 from employees.models import Employee
 from enrollments.forms import EnrollmentFilterForm, EnrollmentForm
 from enrollments.models import Enrollment
 from homepage.views import page_not_found
-
-PAGE_SIZE = 5
+from training.mixins import DataMixin
 
 # Допустимые значения параметра sort и соответствующие поля модели:
 # пользовательский ввод не передаётся в order_by() напрямую
@@ -24,152 +27,196 @@ SORT_FIELDS = {
 }
 DEFAULT_SORT = "deadline"
 
+# Разрешение, дающее право работать с назначениями всех сотрудников
+MANAGE_ALL_PERMISSION = "enrollments.cancel_any_enrollment"
 
-def enrollments(request: HttpRequest) -> HttpResponse:
-    # Форма получает GET-параметры и проверяет их типы и допустимость
-    form = EnrollmentFilterForm(request.GET or None)
-    enrollments_list = Enrollment.objects.with_related()
 
-    if form.is_valid():
-        cleaned = form.cleaned_data
-        query = cleaned.get("q")
-        course = cleaned.get("course")
-        employee = cleaned.get("employee")
-        status = cleaned.get("status")
-        deadline = cleaned.get("deadline")
-        sort = cleaned.get("sort") or DEFAULT_SORT
+def can_manage_all(user) -> bool:
+    '''Проверка права менеджера обучения: видеть и менять чужие назначения.'''
+    return user.is_authenticated and user.has_perm(MANAGE_ALL_PERMISSION)
 
-        # Поиск по ФИО сотрудника — строковому полю связанной модели
-        # (iregex вместо icontains: см. courses.views.courses)
-        if query:
-            enrollments_list = enrollments_list.filter(
-                employee__full_name__iregex=query,
-            )
-        if course:
-            enrollments_list = enrollments_list.filter(course=course)
-        if employee:
-            enrollments_list = enrollments_list.filter(employee=employee)
-        if status:
-            enrollments_list = enrollments_list.filter(status=status)
-        if deadline:
-            enrollments_list = enrollments_list.filter(deadline__lte=deadline)
-    else:
-        sort = DEFAULT_SORT
 
-    if sort not in SORT_FIELDS:
-        sort = DEFAULT_SORT
+class EnrollmentListView(LoginRequiredMixin, DataMixin, ListView):
+    """Список назначений: фильтрация, сортировка и постраничный вывод.
 
-    # Названия курса и сотрудника берутся из связанных таблиц одним запросом;
-    # id добавлен в сортировку для стабильного порядка
-    enrollments_list = (
-        enrollments_list
-        .annotate(
+    Форма фильтрации получает request.GET: параметры адреса проверяются по
+    типам, после чего из cleaned_data строятся условия filter(). Постраничный
+    вывод выполняет сам ListView (paginate_by из DataMixin), а ссылки навигации
+    сохраняют параметры фильтрации через {% querystring %}.
+    """
+
+    model = Enrollment
+    template_name = "enrollments/enrollment_list.html"
+    context_object_name = "enrollments"
+    page_title = "Назначения курсов"
+
+    def get_queryset(self):
+        # Форма создаётся до queryset: её данные нужны для фильтрации
+        self.filter_form = EnrollmentFilterForm(self.request.GET or None)
+        self.sort = DEFAULT_SORT
+        queryset = Enrollment.objects.with_related()
+        # Сотрудник видит только свои назначения, менеджер обучения — все
+        if not can_manage_all(self.request.user):
+            queryset = queryset.filter(employee=self.request.user)
+
+        if self.filter_form.is_valid():
+            cleaned = self.filter_form.cleaned_data
+            query = cleaned.get("q")
+            course = cleaned.get("course")
+            employee = cleaned.get("employee")
+            status = cleaned.get("status")
+            deadline = cleaned.get("deadline")
+            self.sort = cleaned.get("sort") or DEFAULT_SORT
+
+            # Поиск по ФИО сотрудника — строковому полю связанной модели
+            if query:
+                queryset = queryset.filter(employee__full_name__iregex=query)
+            if course:
+                queryset = queryset.filter(course=course)
+            if employee:
+                queryset = queryset.filter(employee=employee)
+            if status:
+                queryset = queryset.filter(status=status)
+            if deadline:
+                queryset = queryset.filter(deadline__lte=deadline)
+
+        if self.sort not in SORT_FIELDS:
+            self.sort = DEFAULT_SORT
+
+        # Названия курса и сотрудника добавляются к каждой строке выборки
+        # одним запросом. F() ссылается на столбец таблицы, вычисление
+        # выполняет база данных, а не Python
+        return queryset.annotate(
             course_title=F("course__title"),
             employee_name=F("employee__full_name"),
+        ).order_by(SORT_FIELDS[self.sort], "id")
+
+    def get_mixin_context(self, context: dict, **kwargs) -> dict:
+        return super().get_mixin_context(
+            context,
+            form=self.filter_form,
+            sort=self.sort,
+            courses=Course.objects.order_by("title"),
+            employees=Employee.objects.order_by("full_name"),
+            **kwargs,
         )
-        .order_by(SORT_FIELDS[sort], "id")
-    )
-
-    paginator = Paginator(enrollments_list, PAGE_SIZE)
-    page_obj = paginator.get_page(request.GET.get("page"))
-
-    context = {
-        "enrollments": page_obj,
-        "page_obj": page_obj,
-        "form": form,
-        "sort": sort,
-        "courses": Course.objects.order_by("title"),
-        "employees": Employee.objects.order_by("full_name"),
-    }
-    return render(request, "enrollments/enrollment_list.html", context)
 
 
-def enrollment_detail(request: HttpRequest, enrollment_id: int) -> HttpResponse:
-    # Курс и сотрудник загружаются вместе с назначением одним запросом;
-    # отсутствующее назначение показывает страницу проекта «404 – страница не найдена»
-    enrollment = Enrollment.objects.with_related().filter(pk=enrollment_id).first()
-    if enrollment is None:
-        return page_not_found(request)
-    context = {
-        "enrollment": enrollment,
-    }
-    return render(request, "enrollments/enrollment_detail.html", context)
+class EnrollmentDetailView(LoginRequiredMixin, DataMixin, DetailView):
+    """Карточка назначения."""
+
+    model = Enrollment
+    template_name = "enrollments/enrollment_detail.html"
+    context_object_name = "enrollment"
+    pk_url_kwarg = "enrollment_id"
+
+    def get_queryset(self):
+        # Курс и сотрудник загружаются вместе с назначением одним запросом
+        return Enrollment.objects.with_related()
+
+    def get_object(self, queryset=None):
+        enrollment = super().get_object(queryset)
+        # Чужое назначение недоступно: 403, а не страница другого сотрудника
+        if enrollment.employee_id != self.request.user.pk and not can_manage_all(
+            self.request.user
+        ):
+            raise PermissionDenied
+        return enrollment
+
+    def get(self, request, *args, **kwargs):
+        # Отсутствующее назначение показывает страницу проекта «404»
+        try:
+            return super().get(request, *args, **kwargs)
+        except Http404:
+            return page_not_found(request)
+
+    def get_page_title(self) -> str:
+        return f"Назначение №{self.object.id}" if self.object else "Назначение"
 
 
-def _has_active_conflict(form: EnrollmentForm) -> bool:
-    """Проверяет, есть ли у сотрудника активное назначение на этот курс."""
-    employee = form.cleaned_data.get("employee")
-    course = form.cleaned_data.get("course")
-    if not employee or not course:
-        return False
-    conflicts = Enrollment.objects.active().filter(
-        employee=employee,
-        course=course,
-    )
-    # При редактировании назначение не должно конфликтовать само с собой
-    if form.instance.pk:
-        conflicts = conflicts.exclude(pk=form.instance.pk)
-    return conflicts.exists()
+class EnrollmentCreateView(LoginRequiredMixin, DataMixin, CreateView):
+    """Создание назначения."""
+
+    model = Enrollment
+    form_class = EnrollmentForm
+    template_name = "enrollments/enrollment_form.html"
+    page_title = "Новое назначение"
+
+    def get_form(self, form_class=None):
+        form = super().get_form(form_class)
+        # Владелец назначения определяется на сервере по текущему пользователю:
+        # поля выбора сотрудника в форме нет
+        if form.instance.employee_id is None:
+            form.instance.employee = self.request.user
+        return form
+
+    def form_valid(self, form):
+        response = super().form_valid(form)
+        messages.success(self.request, f"Назначение №{self.object.pk} создано.")
+        return response
+
+    def get_success_url(self) -> str:
+        # После сохранения открывается карточка созданного назначения
+        return reverse("enrollments:detail", kwargs={"enrollment_id": self.object.pk})
+
+    def get_mixin_context(self, context: dict, **kwargs) -> dict:
+        return super().get_mixin_context(context, is_edit=False, **kwargs)
 
 
-def enrollment_create(request: HttpRequest) -> HttpResponse:
-    if request.method == "POST":
-        form = EnrollmentForm(request.POST)
-        if form.is_valid():
-            if _has_active_conflict(form):
-                # Общая ошибка формы, а не ошибка отдельного поля
-                form.add_error(
-                    None,
-                    "У сотрудника уже есть активное назначение на этот курс.",
-                )
-            else:
-                enrollment = form.save()
-                messages.success(
-                    request,
-                    f"Назначение №{enrollment.pk} создано.",
-                )
-                return redirect("enrollments:detail", enrollment_id=enrollment.pk)
-    else:
-        form = EnrollmentForm()
-    return render(
-        request,
-        "enrollments/enrollment_form.html",
-        {"form": form, "is_edit": False},
-    )
+class EnrollmentUpdateView(LoginRequiredMixin, DataMixin, UpdateView):
+    """Редактирование назначения."""
+
+    model = Enrollment
+    form_class = EnrollmentForm
+    template_name = "enrollments/enrollment_form.html"
+    pk_url_kwarg = "enrollment_id"
+    context_object_name = "enrollment"
+
+    def get_queryset(self):
+        return Enrollment.objects.with_related()
+
+    def get_object(self, queryset=None):
+        enrollment = super().get_object(queryset)
+        # Редактировать можно только своё назначение (или имея право менеджера)
+        if enrollment.employee_id != self.request.user.pk and not can_manage_all(
+            self.request.user
+        ):
+            raise PermissionDenied
+        return enrollment
+
+    def get(self, request, *args, **kwargs):
+        try:
+            return super().get(request, *args, **kwargs)
+        except Http404:
+            return page_not_found(request)
+
+    def get_page_title(self) -> str:
+        if not self.object:
+            return "Назначение"
+        return f"Редактирование назначения №{self.object.id}"
+
+    def form_valid(self, form):
+        response = super().form_valid(form)
+        messages.success(self.request, "Изменения сохранены.")
+        return response
+
+    def get_success_url(self) -> str:
+        return reverse("enrollments:detail", kwargs={"enrollment_id": self.object.pk})
+
+    def get_mixin_context(self, context: dict, **kwargs) -> dict:
+        return super().get_mixin_context(context, is_edit=True, **kwargs)
 
 
-def enrollment_edit(request: HttpRequest, enrollment_id: int) -> HttpResponse:
-    enrollment = Enrollment.objects.filter(pk=enrollment_id).first()
-    if enrollment is None:
-        return page_not_found(request)
-    if request.method == "POST":
-        # instance связывает форму с существующим объектом
-        form = EnrollmentForm(request.POST, instance=enrollment)
-        if form.is_valid():
-            if _has_active_conflict(form):
-                form.add_error(
-                    None,
-                    "У сотрудника уже есть активное назначение на этот курс.",
-                )
-            else:
-                form.save()
-                messages.success(request, "Изменения сохранены.")
-                return redirect("enrollments:detail", enrollment_id=enrollment.pk)
-    else:
-        form = EnrollmentForm(instance=enrollment)
-    return render(
-        request,
-        "enrollments/enrollment_form.html",
-        {"form": form, "is_edit": True, "enrollment": enrollment},
-    )
-
-
+@login_required
 @require_POST
 def enrollment_cancel(request: HttpRequest, enrollment_id: int) -> HttpResponse:
-    # Отмена меняет статус, запись остаётся в базе
+    """Отмена назначения: меняется статус, запись остаётся в базе."""
     enrollment = Enrollment.objects.filter(pk=enrollment_id).first()
     if enrollment is None:
         return page_not_found(request)
+    # Отменять чужое назначение может только владелец права менеджера
+    if enrollment.employee_id != request.user.pk and not can_manage_all(request.user):
+        raise PermissionDenied
     if enrollment.status == Enrollment.Status.CANCELLED:
         messages.info(request, "Назначение уже отменено.")
     else:

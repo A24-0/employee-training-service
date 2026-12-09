@@ -74,6 +74,17 @@ def main() -> None:
                 },
             )
         for row in enrollments:
+            # is_cancelled из базы ПР7 переводится в статус модели:
+            # отменённые — cancelled, остальные — active или completed,
+            # если все уроки курса уже пройдены
+            if row["is_cancelled"]:
+                status = "cancelled"
+            else:
+                course = Course.objects.get(pk=row["course_id"])
+                if row["lessons_completed"] >= course.total_lessons:
+                    status = "completed"
+                else:
+                    status = "active"
             Enrollment.objects.update_or_create(
                 pk=row["id"],
                 defaults={
@@ -84,7 +95,7 @@ def main() -> None:
                     "lessons_completed": row["lessons_completed"],
                     "correct_answers": row["correct_answers"],
                     "total_questions": row["total_questions"],
-                    "is_cancelled": bool(row["is_cancelled"]),
+                    "status": status,
                 },
             )
 

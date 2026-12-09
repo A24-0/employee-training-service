@@ -10,3 +10,6 @@ db.sqlite3
 media/
 .DS_Store
 data/training_backup.sqlite
+
+# Письма файлового почтового бэкенда
+sent_emails/

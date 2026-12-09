@@ -105,3 +105,17 @@ INTERNAL_IPS = ['127.0.0.1', 'localhost']
 
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# Пользовательская модель проекта: сотрудник является пользователем сервиса
+AUTH_USER_MODEL = "employees.Employee"
+
+# Маршруты перенаправления для представлений входа и выхода
+LOGIN_URL = "employees:login"
+LOGIN_REDIRECT_URL = "homepage:index"
+LOGOUT_REDIRECT_URL = "homepage:index"
+
+# Письма (восстановление пароля) сохраняются в файлы каталога sent_emails,
+# чтобы не настраивать реальный почтовый сервер в учебном проекте
+EMAIL_BACKEND = "django.core.mail.backends.filebased.EmailBackend"
+EMAIL_FILE_PATH = BASE_DIR / "sent_emails"
+DEFAULT_FROM_EMAIL = "noreply@training.local"

@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+
+{% block title %}Регистрация завершена – Сервис обучения сотрудников{% endblock %}
+
+{% block content %}
+    <h1>Учётная запись создана</h1>
+    <p class="lead">
+        Теперь можно войти в сервис под своим именем пользователя.
+    </p>
+    <a href="{% url 'employees:login' %}" class="btn btn-primary">Войти</a>
+    <a href="{% url 'homepage:index' %}" class="btn btn-outline-secondary">На главную</a>
+{% endblock %}

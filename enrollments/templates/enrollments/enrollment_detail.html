@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Назначение №{{ enrollment.id }} – Сервис обучения сотрудников{% endblock %}
+{% block title %}{{ title }}{% endblock %}
 
 {% block content %}
     {% if messages %}
@@ -11,7 +11,7 @@
 
     <div class="card">
         <div class="card-body">
-            <h1 class="card-title h3">Назначение №{{ enrollment.id }}</h1>
+            <h1 class="card-title h3">{{ page_title }}</h1>
             <p class="card-text">
                 <strong>Сотрудник:</strong> {{ enrollment.employee.full_name }}
                 ({{ enrollment.employee.department|default:"отдел не указан" }})

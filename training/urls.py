@@ -10,6 +10,8 @@ urlpatterns = [
     path("", include("homepage.urls")),
     path("courses/", include("courses.urls")),
     path("enrollments/", include("enrollments.urls")),
+    # Пользовательская подсистема: вход, регистрация, профиль, пароли
+    path("accounts/", include("employees.urls")),
 ]
 
 if settings.DEBUG:

@@ -13,6 +13,26 @@ class Course(models.Model):
         max_length=100,
         verbose_name="Категория",
     )
+    # ===== ДЕМОНСТРАЦИЯ 1.1: ДОБАВЛЕННОЕ ПОЛЕ МОДЕЛИ =====
+    # Вопрос: что делают параметры blank, null и default?
+    #   blank=True  — поле необязательно для ФОРМЫ (Django-валидация, пустая
+    #                 строка допустима). На уровень базы не влияет.
+    #   null=True   — разрешить в БАЗЕ значение NULL. Для строковых полей
+    #                 Django не рекомендует: пустая строка "" уже означает
+    #                 «значения нет». Здесь null не нужен.
+    #   default=""  — значение для УЖЕ СУЩЕСТВУЮЩИХ строк. Поле объявлено
+    #                 без null, значит NOT NULL; при ALTER TABLE старые записи
+    #                 обязаны что-то получить, иначе makemigrations будет
+    #                 спрашивать значение в интерактиве, а миграция упадёт.
+    # Изменение модели здесь НЕ меняет базу: нужна миграция (makemigrations
+    # создаёт файл-описание, migrate выполняет его на базе).
+    description = models.TextField(
+        blank=True,
+        default="",
+        verbose_name="Описание курса",
+        help_text="Необязательно. Краткое описание содержания курса.",
+    )
+    # ===== КОНЕЦ ДЕМОНСТРАЦИИ 1.1 =====
     # Количество уроков не может быть отрицательным
     total_lessons = models.PositiveIntegerField(
         verbose_name="Количество уроков",
@@ -20,6 +40,8 @@ class Course(models.Model):
     )
     cover = models.ImageField(
         upload_to="courses/",
+        # blank=True: поле можно не заполнять; blank=False (по умолчанию) —
+        # поле обязательное, пустую строку форма не примет
         blank=True,
         null=True,
         verbose_name="Обложка",
@@ -27,7 +49,7 @@ class Course(models.Model):
     )
     # Англоязычный идентификатор для адреса страницы курса
     slug = models.SlugField(
-        max_length=220,
+        max_length=250,
         unique=True,
         blank=True,
         verbose_name="Слаг",

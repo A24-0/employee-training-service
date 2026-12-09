@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 
-{% block title %}Назначения – Сервис обучения сотрудников{% endblock %}
+{% block title %}{{ title }}{% endblock %}
 
 {% block content %}
     <div class="d-flex justify-content-between align-items-center mb-3">
-        <h1 class="mb-0">Назначения курсов</h1>
+        <h1 class="mb-0">{{ page_title }}</h1>
         <a href="{% url 'enrollments:create' %}" class="btn btn-primary">
             Создать назначение
         </a>

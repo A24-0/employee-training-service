@@ -4,9 +4,10 @@ from . import views
 
 app_name = "courses"
 
+# Классовые представления подключаются через as_view()
 urlpatterns = [
-    path("", views.courses, name="list"),
+    path("", views.CourseListView.as_view(), name="list"),
     path("available/", views.available_courses, name="available"),
-    path("create/", views.course_create, name="create"),
-    path("<slug:slug>/", views.course_detail, name="detail"),
+    path("create/", views.CourseCreateView.as_view(), name="create"),
+    path("<slug:slug>/", views.CourseDetailView.as_view(), name="detail"),
 ]

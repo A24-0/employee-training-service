@@ -31,6 +31,9 @@ class EnrollmentQuerySet(models.QuerySet):
             deadline__lt=date.today(),
             lessons_completed__lt=models.F("course__total_lessons"),
         )
+    # select_related("course", "employee") говорит ORM загрузить связанные
+    # объекты тем же запросом через JOIN, а не отдельными запросами при
+    # обращении к атрибуту: вместе с назначением приходят курс и сотрудник
 
     def with_related(self):
         return self.select_related("course", "employee")
@@ -91,6 +94,11 @@ class Enrollment(models.Model):
         ordering = ["deadline", "pk"]
         verbose_name = "Назначение"
         verbose_name_plural = "Назначения"
+        # Собственное разрешение: проверяется в представлении отмены,
+        # чтобы менеджер обучения мог отменить и чужое назначение
+        permissions = [
+            ("cancel_any_enrollment", "Может отменять любые назначения"),
+        ]
 
     def record_progress(self, lessons_completed: int, correct_answers: int) -> None:
         self.lessons_completed = lessons_completed
